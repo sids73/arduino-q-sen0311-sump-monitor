@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sump Pit Monitor</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="viz-root">
+      <header class="top">
+        <h1>Sump Pit Monitor</h1>
+        <span id="link" class="link">Connecting…</span>
+      </header>
+
+      <section class="tiles">
+        <div class="tile">
+          <div class="tile-label">Distance to water</div>
+          <div class="tile-value" id="level">–</div>
+          <div class="tile-sub" id="level-sub">&nbsp;</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">Pump</div>
+          <div class="tile-value" id="pump">–</div>
+          <div class="tile-sub" id="pump-sub">&nbsp;</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">Cycles counted</div>
+          <div class="tile-value" id="count">–</div>
+          <div class="tile-sub" id="count-sub">&nbsp;</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">Last pump-down</div>
+          <div class="tile-value" id="last-pump">–</div>
+          <div class="tile-sub" id="last-pump-sub">&nbsp;</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">Last refill</div>
+          <div class="tile-value" id="last-refill">–</div>
+          <div class="tile-sub">time to fill up before the last run</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Water level, last hour</h2>
+        <p class="hint">Distance from the sensor to the water. Higher on the chart means a fuller pit. Each point is the median of 30 s of readings; shaded bands are pump runs.</p>
+        <div class="chart-wrap" id="chart-wrap">
+          <svg id="chart" role="img" aria-label="Water level over the last hour"></svg>
+          <div id="tooltip" class="tooltip" hidden></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Pump cycles</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Started</th>
+              <th class="num">High mark</th>
+              <th class="num">Low mark</th>
+              <th class="num">Drop</th>
+              <th class="num">Pump-down</th>
+              <th class="num">Refill before</th>
+            </tr>
+          </thead>
+          <tbody id="cycles">
+            <tr><td colspan="7" class="empty">No pump cycles yet.</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

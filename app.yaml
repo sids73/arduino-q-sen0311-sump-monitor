@@ -1,0 +1,6 @@
+name: SEN0311 Distance Measurer
+description: Sump pit water level and pump cycle monitor (SEN0311)
+ports: []
+bricks:
+- arduino:web_ui: {}
+icon: 💧
