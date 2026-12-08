@@ -50,7 +50,14 @@ SEN0311 ──UART──> sketch (MCU) ──Bridge.notify("distance")──> ma
   the page polls.
 
 ### Web dashboard (`assets/`)
-Open `http://<board-ip>:7000`. It shows:
+The dashboard is served over HTTPS by a Caddy reverse proxy on `10.8.20.175`, which forwards
+to port 7000 on the board. Port 7000 answers **only** that proxy (`ALLOWED_CLIENTS` in
+`main.py`): any other client, including a browser opening `http://<board-ip>:7000` directly,
+App Lab's "open app" link and requests from the board itself, gets `403 Forbidden`. Each
+refused address is logged once (`Web: refused request from ...`). To allow another
+address, add it to `ALLOWED_CLIENTS` and restart the app.
+
+It shows:
 - Tiles with the current level, pump status and number of cycles counted.
 - A chart of the last hour of levels. Higher on the chart means a fuller pit. Each point is
   the median of 30 s of readings, which hides the sensor's few-mm echo flicker. Shaded,
@@ -59,6 +66,13 @@ Open `http://<board-ip>:7000`. It shows:
   zone where the water settles after a pump-down (310–320 mm, `SETTLE_ZONE_MM`).
 - A table of recent pump cycles: start time, high mark, low mark, drop, pump time and refill
   time.
+- A **Configuration** tab (`#config`) where every constant in the table below can be changed.
+  Changes are validated (range, whole numbers, and pairs that must stay in order such as
+  alarm level < alarm clear level), apply immediately without a restart, and are saved to
+  `data/settings.json`, which is reloaded at start (and kept out of git). Only values that
+  differ from the defaults are saved, so "Reset all to defaults" brings back the values in
+  `main.py`. Edited fields are marked in amber until saved. Shrinking the smoothing window,
+  chart span or cycles kept drops the oldest entries.
 
 ## Pump cycle detection
 
@@ -103,6 +117,8 @@ the hold time stops a single bad echo from raising it.
 
 ### Current constants
 
+Defaults; all of them can be changed from the dashboard's Configuration tab.
+
 | Constant | Value | Meaning |
 |---|---|---|
 | `SMOOTHING_WINDOW` | 10 | readings in the median filter (~1 s) |
@@ -119,6 +135,13 @@ the hold time stops a single bad echo from raising it.
 | `ALARM_CLEAR_MM` | 235 mm | the alarm clears once the water is back past this |
 | `HISTORY_STEP_S` | 30 s | one chart point per 30 s (median) |
 | `HISTORY_SPAN_S` | 3600 s | chart covers the last hour |
+| `MAX_CYCLES_KEPT` | 50 | pump cycles listed in the table |
+| `TRIGGER_ZONE_MIN_MM` / `_MAX_MM` | 242 / 252 mm | amber "pump switches on" zone |
+| `SETTLE_ZONE_MIN_MM` / `_MAX_MM` | 310 / 320 mm | green "pump-down ends" zone |
+| `USUAL_HIGH_WATER_MM` | 245 mm | usual pump start level, quoted in the alarm banner |
+| `MAX_RANGE_CM` | 450 cm | full scale of the LED matrix proximity bar |
+| `LOG_CHANGE_MM` | 5 mm | log when the level moves this much... |
+| `LOG_INTERVAL_S` | 60 s | ...or this often |
 
 ## How the detector was tuned
 
@@ -181,7 +204,7 @@ A long refill time therefore means the water table is low.
 
 ## Known limitations
 
-- Cycle history and chart history are kept in memory only. Restarting the app resets the
+- Settings survive a restart, but cycle history and chart history are kept in memory only. Restarting the app resets the
   cycle counter, the cycle table and the chart.
 - The app's log lines don't carry timestamps. The dashboard's `/api/state` endpoint has the
   timestamped history.

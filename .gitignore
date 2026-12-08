@@ -1,2 +1,4 @@
 # ignore app cache folder
 .cache/
+# settings saved from the dashboard's Configuration tab
+data/
