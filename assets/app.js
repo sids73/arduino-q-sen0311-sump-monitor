@@ -46,7 +46,7 @@ function render(s) {
     $("level-sub").textContent = "check the sensor wiring";
   } else {
     $("level").textContent = `${s.distance_mm} mm`;
-    $("level-sub").textContent = `raw ${s.raw_mm} mm · median of 10`;
+    $("level-sub").textContent = `raw ${s.raw_mm} mm · median of ${s.smoothing_window}`;
   }
 
   // Pump failure alarm
@@ -81,8 +81,9 @@ function render(s) {
   $("last-pump-sub").textContent = last ? `${last.high_mm} → ${last.low_mm} mm (${last.drop_mm} mm drop)` : " ";
   $("last-refill").textContent = last ? fmtDuration(last.refill_s) : "–";
 
+  $("step").textContent = fmtDuration(s.history_step_s);
   renderTable(s.cycles);
-  renderChart(s);
+  if (!$("view-dashboard").hidden) renderChart(s);
 }
 
 function renderTable(cycles) {
@@ -131,7 +132,7 @@ function renderChart(s) {
     return;
   }
 
-  const t1 = s.now, t0 = t1 - 3600;
+  const t1 = s.now, t0 = t1 - s.history_span_s;
   // Always keep the alarm line and both zones in view
   let lo = Math.min(s.alarm_mm, ...pts.map((p) => p[1]));
   let hi = Math.max(s.settle_zone_mm[1], ...pts.map((p) => p[1]));
@@ -170,17 +171,17 @@ function renderChart(s) {
     el("line", { x1: M.left, x2: W - M.right, y1: y(v), y2: y(v), class: "grid" }, svg);
     el("text", { x: M.left - 8, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = `${v} mm`;
   }
-  // X ticks every 10 minutes
+  // X ticks: about 6 across the span, on round minutes/hours
   el("line", { x1: M.left, x2: W - M.right, y1: H - M.bottom, y2: H - M.bottom, class: "base" }, svg);
-  const tick = 600;
+  const tick = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600].find((t) => (t1 - t0) / t <= 8) ?? 43200;
   for (let t = Math.ceil(t0 / tick) * tick; t <= t1; t += tick) {
     el("text", { x: x(t), y: H - 8, "text-anchor": "middle" }, svg).textContent = fmtTime(t);
   }
 
-  // Line (one point per 30 s), broken where readings are missing for more than 75 s
+  // Line (one point per chart step), broken where readings are missing for more than 2.5 steps
   let d = "";
   pts.forEach((p, i) => {
-    const gap = i === 0 || p[0] - pts[i - 1][0] > 75;
+    const gap = i === 0 || p[0] - pts[i - 1][0] > s.history_step_s * 2.5;
     d += `${gap ? "M" : "L"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`;
   });
   el("path", { d, class: "line" }, svg);
@@ -232,6 +233,140 @@ wrap.addEventListener("pointerleave", () => {
   $("tooltip").hidden = true;
   $("chart").querySelectorAll(".hover").forEach((n) => n.remove());
 });
-window.addEventListener("resize", () => latest && renderChart(latest));
+window.addEventListener("resize", () => latest && !$("view-dashboard").hidden && renderChart(latest));
 
+// Tabs: #dashboard and #config
+function showView() {
+  const cfg = location.hash === "#config";
+  $("view-dashboard").hidden = cfg;
+  $("view-config").hidden = !cfg;
+  for (const [tab, on] of [["tab-dashboard", !cfg], ["tab-config", cfg]]) {
+    $(tab).classList.toggle("active", on);
+    $(tab).setAttribute("aria-selected", on);
+  }
+  if (cfg) loadConfig();
+  else if (latest) renderChart(latest);
+}
+window.addEventListener("hashchange", showView);
+
+// Configuration tab
+let config = null; // settings as last saved on the board
+let dirty = false; // the form has edits not saved yet
+
+function setStatus(text, kind = "") {
+  $("config-status").textContent = text;
+  $("config-status").className = `config-status ${kind}`;
+}
+
+async function loadConfig() {
+  if (dirty) return; // don't throw away the user's edits
+  try {
+    const res = await fetch("/api/config", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    config = (await res.json()).settings;
+    renderConfig();
+    setStatus("");
+  } catch (err) {
+    setStatus("Board not reachable – can't load settings", "error");
+  }
+}
+
+function renderConfig() {
+  const groups = new Map();
+  for (const s of config) {
+    if (!groups.has(s.group)) groups.set(s.group, []);
+    groups.get(s.group).push(s);
+  }
+  $("config-groups").innerHTML = [...groups]
+    .map(([group, items]) => `<fieldset class="config-group">
+      <legend>${group}</legend>
+      ${items.map((s) => `<div class="field" data-name="${s.name}">
+        <label for="cfg-${s.name}">${s.label}</label>
+        <div class="field-input">
+          <input id="cfg-${s.name}" name="${s.name}" type="number" value="${s.value}"
+            min="${s.min}" max="${s.max}" step="${s.type === "int" ? 1 : "any"}" required />
+          <span class="unit">${s.unit}</span>
+        </div>
+        <div class="field-help">${s.help} <span class="default">Default ${s.default} ${s.unit}.</span></div>
+        <div class="field-error"></div>
+      </div>`).join("")}
+    </fieldset>`)
+    .join("");
+  dirty = false;
+  markChanges();
+}
+
+function formValue(input) {
+  return input.value.trim() === "" ? null : Number(input.value);
+}
+
+// Highlight fields edited since the last save, and fields not at their default
+function markChanges() {
+  dirty = false;
+  for (const s of config) {
+    const field = document.querySelector(`.field[data-name="${s.name}"]`);
+    const v = formValue(field.querySelector("input"));
+    const edited = v !== s.value;
+    dirty ||= edited;
+    field.classList.toggle("edited", edited);
+    field.classList.toggle("custom", v !== s.default);
+  }
+  $("config-save").disabled = !dirty;
+  $("config-revert").disabled = !dirty;
+  if (dirty) setStatus("Unsaved changes");
+  else if ($("config-status").textContent === "Unsaved changes") setStatus("");
+}
+
+function showErrors(errors) {
+  document.querySelectorAll(".field").forEach((f) => {
+    const msg = errors[f.dataset.name];
+    f.classList.toggle("invalid", !!msg);
+    f.querySelector(".field-error").textContent = msg ? `${f.querySelector("label").textContent} ${msg}.` : "";
+  });
+}
+
+async function saveConfig(payload) {
+  setStatus("Saving…");
+  try {
+    const res = await fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(res.status);
+    const out = await res.json();
+    if (!out.ok) {
+      showErrors(out.errors);
+      setStatus("Not saved – fix the highlighted settings", "error");
+      return;
+    }
+    config = out.settings;
+    renderConfig();
+    showErrors({});
+    setStatus(out.warning ?? "Saved – the app is using the new settings", out.warning ? "error" : "ok");
+  } catch (err) {
+    setStatus("Board not reachable – not saved", "error");
+  }
+}
+
+$("config-form").addEventListener("input", markChanges);
+$("config-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const values = {};
+  for (const s of config) {
+    const v = formValue($(`cfg-${s.name}`));
+    if (v !== s.value) values[s.name] = v;
+  }
+  saveConfig({ values });
+});
+$("config-revert").addEventListener("click", () => {
+  renderConfig();
+  showErrors({});
+  setStatus("");
+});
+$("config-reset").addEventListener("click", () => {
+  if (confirm("Reset every setting to its default value?")) saveConfig({ reset: true });
+});
+
+showView();
 poll();

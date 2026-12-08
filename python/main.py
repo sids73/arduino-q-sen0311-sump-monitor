@@ -1,6 +1,8 @@
+import json
 import statistics
 import time
 from collections import deque
+from pathlib import Path
 
 import numpy as np
 from arduino.app_bricks.web_ui import WebUI
@@ -42,8 +44,8 @@ LOW_WATER_MIN_MM = 295  # ...and leaves it at least this low
 # back within seconds. Only count a drop once the level has stayed down this long.
 CONFIRM_HOLD_S = 30
 # Observed ranges, shaded on the dashboard chart
-TRIGGER_ZONE_MM = (242, 252)  # where the pump switches on
-SETTLE_ZONE_MM = (310, 320)  # where the water settles after a pump-down
+TRIGGER_ZONE_MIN_MM, TRIGGER_ZONE_MAX_MM = 242, 252  # where the pump switches on
+SETTLE_ZONE_MIN_MM, SETTLE_ZONE_MAX_MM = 310, 320  # where the water settles after a pump-down
 
 # Pump failure alarm. The pump normally switches on at 242-252 mm and the reading
 # flickers by ~5 mm, so water at 220 mm or closer means the pump didn't start.
@@ -56,6 +58,70 @@ ALARM_CLEAR_MM = 235  # clear once the water is back below this (hysteresis)
 HISTORY_SPAN_S = 3600  # keep the last hour of levels for the chart
 HISTORY_STEP_S = 30  # one chart point every 30 s: the median of that span's readings
 MAX_CYCLES_KEPT = 50  # cycles listed in the dashboard table
+
+# Every constant above can be changed from the dashboard's Configuration tab.
+# The values above are the defaults; changes are saved here and reloaded at start.
+SETTINGS_FILE = Path(__file__).resolve().parent.parent / "data" / "settings.json"
+
+# (name, group, label, unit, type, min, max, help) for each setting
+SETTINGS = [
+    ("SMOOTHING_WINDOW", "Sensor", "Smoothing window", "readings", int, 1, 100,
+     "Median over the last N readings (the sensor sends ~10 per second)."),
+    ("MAX_RANGE_CM", "Sensor", "Sensor maximum range", "cm", int, 10, 999,
+     "Full scale of the LED matrix proximity bar."),
+    ("RATE_WINDOW_S", "Pump detection", "Rate window", "s", float, 0.5, 30,
+     "Span the level's rate of change is measured over."),
+    ("PUMP_START_RATE", "Pump detection", "Pump start rate", "mm/s", float, 0.5, 100,
+     "Water falling this fast means the pump is running."),
+    ("PUMP_STOP_RATE", "Pump detection", "Pump stop rate", "mm/s", float, 0.1, 100,
+     "Below this the drop has stopped..."),
+    ("PUMP_STOP_HOLD_S", "Pump detection", "Pump stop hold", "s", float, 0.5, 60,
+     "...for this long, so the pump has switched off."),
+    ("MIN_DROP_MM", "Pump detection", "Minimum drop", "mm", int, 1, 1000,
+     "Drops smaller than this are not counted (splashes, echo flips)."),
+    ("HIGH_WATER_MAX_MM", "Pump detection", "High water mark", "mm", int, 30, 4500,
+     "A real run starts with the water at this distance or closer."),
+    ("LOW_WATER_MIN_MM", "Pump detection", "Low water mark", "mm", int, 30, 4500,
+     "...and leaves it at this distance or farther."),
+    ("CONFIRM_HOLD_S", "Pump detection", "Settling check", "s", int, 0, 600,
+     "How long the water must stay past the low water mark before a run counts."),
+    ("ALARM_MM", "Pump failure alarm", "Alarm level", "mm", int, 30, 4500,
+     "Alarm when the water is at this distance or closer..."),
+    ("ALARM_HOLD_S", "Pump failure alarm", "Alarm hold", "s", int, 0, 3600,
+     "...for this long, so a stray echo can't raise it."),
+    ("ALARM_CLEAR_MM", "Pump failure alarm", "Alarm clear level", "mm", int, 30, 4500,
+     "The alarm clears once the water is back at this distance or farther."),
+    ("USUAL_HIGH_WATER_MM", "Pump failure alarm", "Usual pump start level", "mm", int, 30, 4500,
+     "Where the pump normally switches on; quoted in the alarm banner."),
+    ("TRIGGER_ZONE_MIN_MM", "Chart", "Pump switch-on zone from", "mm", int, 30, 4500,
+     "Closest end of the amber zone."),
+    ("TRIGGER_ZONE_MAX_MM", "Chart", "Pump switch-on zone to", "mm", int, 30, 4500,
+     "Farthest end of the amber zone."),
+    ("SETTLE_ZONE_MIN_MM", "Chart", "Pump-down end zone from", "mm", int, 30, 4500,
+     "Closest end of the green zone."),
+    ("SETTLE_ZONE_MAX_MM", "Chart", "Pump-down end zone to", "mm", int, 30, 4500,
+     "Farthest end of the green zone."),
+    ("HISTORY_SPAN_S", "Chart", "Chart span", "s", int, 300, 86400,
+     "How much history the chart keeps and shows."),
+    ("HISTORY_STEP_S", "Chart", "Chart step", "s", int, 1, 3600,
+     "One chart point per this many seconds: the median of that span's readings."),
+    ("MAX_CYCLES_KEPT", "Chart", "Cycles kept", "cycles", int, 1, 1000,
+     "Pump cycles listed in the table."),
+    ("LOG_CHANGE_MM", "Logging", "Log on change", "mm", int, 1, 1000,
+     "Log a line when the smoothed level moves at least this much..."),
+    ("LOG_INTERVAL_S", "Logging", "Heartbeat interval", "s", int, 1, 86400,
+     "...or this often otherwise."),
+]
+DEFAULTS = {name: globals()[name] for name, *_ in SETTINGS}
+# Pairs that must stay in order: (smaller, larger)
+ORDERED = [
+    ("PUMP_STOP_RATE", "PUMP_START_RATE"),
+    ("HIGH_WATER_MAX_MM", "LOW_WATER_MIN_MM"),
+    ("ALARM_MM", "ALARM_CLEAR_MM"),
+    ("TRIGGER_ZONE_MIN_MM", "TRIGGER_ZONE_MAX_MM"),
+    ("SETTLE_ZONE_MIN_MM", "SETTLE_ZONE_MAX_MM"),
+    ("HISTORY_STEP_S", "HISTORY_SPAN_S"),
+]
 
 samples = deque(maxlen=SMOOTHING_WINDOW)
 latest_mm = None
@@ -242,13 +308,106 @@ def get_state():
         "alarm_peak_mm": alarm["peak_mm"],
         "alarm_mm": ALARM_MM,
         "usual_high_mm": USUAL_HIGH_WATER_MM,
-        "trigger_zone_mm": TRIGGER_ZONE_MM,
-        "settle_zone_mm": SETTLE_ZONE_MM,
+        "trigger_zone_mm": [TRIGGER_ZONE_MIN_MM, TRIGGER_ZONE_MAX_MM],
+        "settle_zone_mm": [SETTLE_ZONE_MIN_MM, SETTLE_ZONE_MAX_MM],
+        "smoothing_window": SMOOTHING_WINDOW,
+        "history_span_s": HISTORY_SPAN_S,
+        "history_step_s": HISTORY_STEP_S,
     }
 
 
+def validate_settings(values: dict) -> tuple[dict, dict]:
+    """Check values against SETTINGS: returns (clean values, errors by name)."""
+    clean, errors = {}, {}
+    for name, _, label, unit, kind, lo, hi, _ in SETTINGS:
+        if name not in values:
+            continue
+        v = values[name]
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            errors[name] = "must be a number"
+        elif kind is int and v != int(v):
+            errors[name] = "must be a whole number"
+        elif not lo <= v <= hi:
+            errors[name] = f"must be between {lo} and {hi} {unit}"
+        else:
+            clean[name] = kind(v)
+    merged = {**{n: globals()[n] for n in DEFAULTS}, **clean}
+    labels = {name: label for name, _, label, *_ in SETTINGS}
+    for small, large in ORDERED:
+        if small not in errors and large not in errors and merged[small] >= merged[large]:
+            errors[small] = f"must be less than {labels[large]} ({merged[large]})"
+    return clean, errors
+
+
+def apply_settings(values: dict):
+    """Switch the running app over to new settings."""
+    global samples, level_history
+    globals().update(values)
+    # Resize the rolling buffers, keeping their newest entries
+    samples = deque(samples, maxlen=SMOOTHING_WINDOW)
+    level_history = deque(level_history, maxlen=HISTORY_SPAN_S // HISTORY_STEP_S)
+    pump.cycles = deque(pump.cycles, maxlen=MAX_CYCLES_KEPT)
+
+
+def save_settings():
+    """Store the settings that differ from the defaults."""
+    changed = {n: globals()[n] for n, d in DEFAULTS.items() if globals()[n] != d}
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(changed, indent=2))
+
+
+def load_settings():
+    if not SETTINGS_FILE.exists():
+        return
+    try:
+        values = json.loads(SETTINGS_FILE.read_text())
+        clean, errors = validate_settings(values)
+    except (OSError, ValueError, AttributeError) as e:
+        print(f"Settings: can't read {SETTINGS_FILE} ({e}), using defaults", flush=True)
+        return
+    if errors:
+        print(f"Settings: invalid saved values {errors}, using defaults", flush=True)
+        return
+    apply_settings(clean)
+    print(f"Settings: loaded {clean}", flush=True)
+
+
+def get_config():
+    """Settings for the Configuration tab, grouped in display order."""
+    return {
+        "settings": [
+            {
+                "name": name, "group": group, "label": label, "unit": unit,
+                "type": kind.__name__, "min": lo, "max": hi, "help": help_text,
+                "value": globals()[name], "default": DEFAULTS[name],
+            }
+            for name, group, label, unit, kind, lo, hi, help_text in SETTINGS
+        ]
+    }
+
+
+def set_config(payload: dict):
+    """Save settings from the Configuration tab: {"values": {...}} or {"reset": true}."""
+    values = dict(DEFAULTS) if payload.get("reset") else payload.get("values", {})
+    clean, errors = validate_settings(values)
+    if errors:
+        return {"ok": False, "errors": errors}
+    apply_settings(clean)
+    print(f"Settings: changed {clean}", flush=True)
+    try:
+        save_settings()
+    except OSError as e:
+        print(f"Settings: can't save to {SETTINGS_FILE} ({e})", flush=True)
+        return {"ok": True, "warning": f"Applied, but not saved: {e}", **get_config()}
+    return {"ok": True, **get_config()}
+
+
+load_settings()
+
 web_ui = WebUI()
 web_ui.expose_api("GET", "/api/state", get_state)
+web_ui.expose_api("GET", "/api/config", get_config)
+web_ui.expose_api("POST", "/api/config", set_config)
 
 
 def on_distance(distance_mm: int):
