@@ -59,7 +59,11 @@ HISTORY_SPAN_S = 3600  # keep the last hour of levels for the chart
 HISTORY_STEP_S = 30  # one chart point every 30 s: the median of that span's readings
 MAX_CYCLES_KEPT = 50  # cycles listed in the dashboard table
 
-# Every constant above can be changed from the dashboard's Configuration tab.
+# Web access: the dashboard is served over HTTPS by a Caddy reverse proxy, and
+# port 7000 answers only that proxy. Not in the Configuration tab on purpose.
+ALLOWED_CLIENTS = {"10.8.20.175"}
+
+# Every constant above except ALLOWED_CLIENTS can be changed from the dashboard's Configuration tab.
 # The values above are the defaults; changes are saved here and reloaded at start.
 SETTINGS_FILE = Path(__file__).resolve().parent.parent / "data" / "settings.json"
 
@@ -402,9 +406,40 @@ def set_config(payload: dict):
     return {"ok": True, **get_config()}
 
 
+class OnlyFromProxy:
+    """ASGI middleware: answer only requests from ALLOWED_CLIENTS (the Caddy HTTPS
+    proxy), so the dashboard can't be reached over plain HTTP on port 7000.
+    Uvicorn only trusts X-Forwarded-For from 127.0.0.1, so the address checked is
+    the real peer and can't be faked with a header."""
+
+    def __init__(self, app):
+        self.app = app
+        self.rejected = set()  # addresses already logged
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            host = (scope.get("client") or ("",))[0].removeprefix("::ffff:")
+            if host not in ALLOWED_CLIENTS:
+                if host not in self.rejected:
+                    self.rejected.add(host)
+                    print(f"Web: refused request from {host} (only {', '.join(ALLOWED_CLIENTS)} allowed)", flush=True)
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                await send({
+                    "type": "http.response.start",
+                    "status": 403,
+                    "headers": [(b"content-type", b"text/plain; charset=utf-8")],
+                })
+                await send({"type": "http.response.body", "body": b"Forbidden: open this dashboard through its HTTPS address.\n"})
+                return
+        await self.app(scope, receive, send)
+
+
 load_settings()
 
 web_ui = WebUI()
+web_ui.app.add_middleware(OnlyFromProxy)
 web_ui.expose_api("GET", "/api/state", get_state)
 web_ui.expose_api("GET", "/api/config", get_config)
 web_ui.expose_api("POST", "/api/config", set_config)

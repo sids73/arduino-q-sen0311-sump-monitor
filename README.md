@@ -50,7 +50,14 @@ SEN0311 ──UART──> sketch (MCU) ──Bridge.notify("distance")──> ma
   the page polls.
 
 ### Web dashboard (`assets/`)
-Open `http://<board-ip>:7000`. It shows:
+The dashboard is served over HTTPS by a Caddy reverse proxy on `10.8.20.175`, which forwards
+to port 7000 on the board. Port 7000 answers **only** that proxy (`ALLOWED_CLIENTS` in
+`main.py`): any other client, including a browser opening `http://<board-ip>:7000` directly,
+App Lab's "open app" link and requests from the board itself, gets `403 Forbidden`. Each
+refused address is logged once (`Web: refused request from ...`). To allow another
+address, add it to `ALLOWED_CLIENTS` and restart the app.
+
+It shows:
 - Tiles with the current level, pump status and number of cycles counted.
 - A chart of the last hour of levels. Higher on the chart means a fuller pit. Each point is
   the median of 30 s of readings, which hides the sensor's few-mm echo flicker. Shaded,
