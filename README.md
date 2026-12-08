@@ -54,7 +54,9 @@ Open `http://<board-ip>:7000`. It shows:
 - Tiles with the current level, pump status and number of cycles counted.
 - A chart of the last hour of levels. Higher on the chart means a fuller pit. Each point is
   the median of 30 s of readings, which hides the sensor's few-mm echo flicker. Shaded,
-  numbered bands mark pump runs, from pump start through the 30 s settling check.
+  numbered bands mark pump runs, from pump start through the 30 s settling check. An amber
+  zone marks where the pump normally switches on (242–252 mm, `TRIGGER_ZONE_MM`) and a green
+  zone where the water settles after a pump-down (310–320 mm, `SETTLE_ZONE_MM`).
 - A table of recent pump cycles: start time, high mark, low mark, drop, pump time and refill
   time.
 
@@ -84,6 +86,21 @@ Pump OFF?: 246 -> 360 mm, checking the level stays down for 30 s
 Pump OFF: cycle #1 - high 246 mm -> low 327 mm (81 mm drop) in 5.8 s
 ```
 
+## Pump failure alarm
+
+The pump normally switches on at 242–252 mm. If the smoothed level stays at **220 mm or
+closer** (`ALARM_MM`) for 20 s (`ALARM_HOLD_S`), the water has risen well past the point where
+the pump should have run, so the app raises an alarm:
+
+- a red, pulsing warning banner with a ⚠ icon at the top of the dashboard (and ⚠ in the tab title),
+- the Pump tile switches to "Check pump",
+- the chart draws a dashed alarm line and plots the level in red wherever it is above that line,
+- a log line: `ALARM: water at 215 mm, above the 220 mm alarm line for 20 s - the pump may have failed`.
+
+The alarm clears once the water is back at 235 mm or farther (`ALARM_CLEAR_MM`). The 25 mm
+margin above the highest observed trigger is several times the sensor's ~5 mm echo flicker, and
+the hold time stops a single bad echo from raising it.
+
 ### Current constants
 
 | Constant | Value | Meaning |
@@ -97,6 +114,9 @@ Pump OFF: cycle #1 - high 246 mm -> low 327 mm (81 mm drop) in 5.8 s
 | `LOW_WATER_MIN_MM` | 295 mm | ...and leaves it at least this low |
 | `MIN_DROP_MM` | 50 mm | smallest drop that can count |
 | `CONFIRM_HOLD_S` | 30 s | how long the water must stay down |
+| `ALARM_MM` | 220 mm | water this close or closer means the pump didn't start... |
+| `ALARM_HOLD_S` | 20 s | ...for this long raises the alarm |
+| `ALARM_CLEAR_MM` | 235 mm | the alarm clears once the water is back past this |
 | `HISTORY_STEP_S` | 30 s | one chart point per 30 s (median) |
 | `HISTORY_SPAN_S` | 3600 s | chart covers the last hour |
 

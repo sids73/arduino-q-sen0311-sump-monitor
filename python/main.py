@@ -41,6 +41,16 @@ LOW_WATER_MIN_MM = 295  # ...and leaves it at least this low
 # A real pump-down leaves the water low until the pit refills; an echo flip snaps
 # back within seconds. Only count a drop once the level has stayed down this long.
 CONFIRM_HOLD_S = 30
+# Observed ranges, shaded on the dashboard chart
+TRIGGER_ZONE_MM = (242, 252)  # where the pump switches on
+SETTLE_ZONE_MM = (310, 320)  # where the water settles after a pump-down
+
+# Pump failure alarm. The pump normally switches on at 242-252 mm and the reading
+# flickers by ~5 mm, so water at 220 mm or closer means the pump didn't start.
+USUAL_HIGH_WATER_MM = 245  # where the pump normally kicks in (shown on the dashboard)
+ALARM_MM = 220  # alarm when the smoothed level is this close or closer...
+ALARM_HOLD_S = 20  # ...for this long, so a stray echo can't raise it
+ALARM_CLEAR_MM = 235  # clear once the water is back below this (hysteresis)
 
 # Web dashboard history
 HISTORY_SPAN_S = 3600  # keep the last hour of levels for the chart
@@ -54,6 +64,33 @@ last_log_time = 0.0
 level_history = deque(maxlen=HISTORY_SPAN_S // HISTORY_STEP_S)  # (unix time, mm)
 history_bucket = {"start": None, "levels": []}  # readings collected for the next chart point
 current = {"distance_mm": None, "raw_mm": None}
+alarm = {"active": False, "since": None, "peak_mm": None, "above_since": None}
+
+
+def update_alarm(now: float, distance_mm: int):
+    """Raise the pump failure alarm once the water has stayed at ALARM_MM or
+    closer for ALARM_HOLD_S; clear it when the water is back past ALARM_CLEAR_MM."""
+    if distance_mm <= ALARM_MM:
+        if alarm["above_since"] is None:
+            alarm["above_since"] = now
+        if alarm["active"]:
+            alarm["peak_mm"] = min(alarm["peak_mm"], distance_mm)
+        elif now - alarm["above_since"] >= ALARM_HOLD_S:
+            alarm.update(active=True, since=alarm["above_since"], peak_mm=distance_mm)
+            print(
+                f"ALARM: water at {distance_mm} mm, above the {ALARM_MM} mm alarm line "
+                f"for {ALARM_HOLD_S} s - the pump may have failed",
+                flush=True,
+            )
+        return
+    alarm["above_since"] = None
+    if alarm["active"] and distance_mm >= ALARM_CLEAR_MM:
+        print(
+            f"ALARM cleared: water back down to {distance_mm} mm "
+            f"(peaked at {alarm['peak_mm']} mm)",
+            flush=True,
+        )
+        alarm.update(active=False, since=None, peak_mm=None)
 
 
 class PumpCycleDetector:
@@ -200,6 +237,13 @@ def get_state():
         "cycles": list(pump.cycles),
         "history": list(level_history),
         "max_range_mm": MAX_RANGE_CM * 10,
+        "alarm": alarm["active"],
+        "alarm_since": alarm["since"],
+        "alarm_peak_mm": alarm["peak_mm"],
+        "alarm_mm": ALARM_MM,
+        "usual_high_mm": USUAL_HIGH_WATER_MM,
+        "trigger_zone_mm": TRIGGER_ZONE_MM,
+        "settle_zone_mm": SETTLE_ZONE_MM,
     }
 
 
@@ -285,8 +329,9 @@ def loop():
         current["raw_mm"] = raw_mm if raw_mm >= 0 else None
         if distance_mm >= 0:
             pump.update(time.monotonic(), distance_mm)
-            # Chart point: median over HISTORY_STEP_S, plotted at the span's midpoint
             now = time.time()
+            update_alarm(now, distance_mm)
+            # Chart point: median over HISTORY_STEP_S, plotted at the span's midpoint
             if history_bucket["start"] is None:
                 history_bucket["start"] = now
             history_bucket["levels"].append(distance_mm)

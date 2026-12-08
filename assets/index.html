@@ -13,6 +13,18 @@
         <span id="link" class="link">Connecting…</span>
       </header>
 
+      <div id="alarm" class="alarm" role="alert" hidden>
+        <svg class="alarm-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2 1 21h22L12 2z" />
+          <rect x="11" y="9" width="2" height="6" rx="1" />
+          <rect x="11" y="16.5" width="2" height="2" rx="1" />
+        </svg>
+        <div>
+          <div class="alarm-title">Warning: pump may have failed</div>
+          <div class="alarm-text" id="alarm-text"></div>
+        </div>
+      </div>
+
       <section class="tiles">
         <div class="tile">
           <div class="tile-label">Distance to water</div>
@@ -43,7 +55,7 @@
 
       <section class="card">
         <h2>Water level, last hour</h2>
-        <p class="hint">Distance from the sensor to the water. Higher on the chart means a fuller pit. Each point is the median of 30 s of readings; shaded bands are pump runs.</p>
+        <p class="hint">Distance from the sensor to the water. Higher on the chart means a fuller pit. Each point is the median of 30 s of readings; blue bands are pump runs. The amber zone is where the pump normally switches on, the green zone where the water settles after a pump-down. The line turns red above the dashed alarm line.</p>
         <div class="chart-wrap" id="chart-wrap">
           <svg id="chart" role="img" aria-label="Water level over the last hour"></svg>
           <div id="tooltip" class="tooltip" hidden></div>

@@ -49,8 +49,22 @@ function render(s) {
     $("level-sub").textContent = `raw ${s.raw_mm} mm · median of 10`;
   }
 
+  // Pump failure alarm
+  $("alarm").hidden = !s.alarm;
+  document.title = s.alarm ? "⚠ PUMP ALARM – Sump Pit Monitor" : "Sump Pit Monitor";
+  if (s.alarm) {
+    const now = s.distance_mm != null ? `Water is at ${s.distance_mm} mm` : "Sensor has no data";
+    $("alarm-text").textContent =
+      `${now} (peak ${s.alarm_peak_mm} mm) – above the ${s.alarm_mm} mm alarm line since ` +
+      `${fmtTime(s.alarm_since)}. The pump normally starts around ${s.usual_high_mm} mm. ` +
+      "Check the pump, its float switch and its power.";
+  }
+
   const pump = $("pump");
-  if (s.distance_mm == null) {
+  if (s.alarm) {
+    pump.textContent = "Check pump";
+    pump.className = "tile-value status alarm-state";
+  } else if (s.distance_mm == null) {
     pump.textContent = "Unknown";
     pump.className = "tile-value status nodata";
   } else {
@@ -118,7 +132,9 @@ function renderChart(s) {
   }
 
   const t1 = s.now, t0 = t1 - 3600;
-  let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+  // Always keep the alarm line and both zones in view
+  let lo = Math.min(s.alarm_mm, ...pts.map((p) => p[1]));
+  let hi = Math.max(s.settle_zone_mm[1], ...pts.map((p) => p[1]));
   const pad = Math.max(10, (hi - lo) * 0.1);
   lo = Math.max(0, Math.floor((lo - pad) / 10) * 10);
   hi = Math.ceil((hi + pad) / 10) * 10;
@@ -126,6 +142,16 @@ function renderChart(s) {
   const x = (t) => M.left + ((t - t0) / (t1 - t0)) * (W - M.left - M.right);
   // Reversed: smaller distance (fuller pit) is drawn higher
   const y = (mm) => M.top + ((mm - lo) / (hi - lo)) * (H - M.top - M.bottom);
+
+  // Expected water levels: where the pump switches on, and where it leaves the water
+  for (const [[a, b], cls, label] of [
+    [s.trigger_zone_mm, "zone-trigger", "pump switches on"],
+    [s.settle_zone_mm, "zone-settle", "pump-down ends"],
+  ]) {
+    el("rect", { x: M.left, y: y(a), width: W - M.left - M.right, height: y(b) - y(a), class: `zone ${cls}` }, svg);
+    el("text", { x: M.left + 6, y: (y(a) + y(b)) / 2 + 4, class: `zone-label ${cls}` }, svg).textContent =
+      `${label} (${a}–${b} mm)`;
+  }
 
   // Pump-run bands: from pump start through the 30 s settling check, labelled with the cycle number
   for (const c of s.cycles) {
@@ -159,7 +185,16 @@ function renderChart(s) {
   });
   el("path", { d, class: "line" }, svg);
 
-  geo = { pts, x, y, M, W, H };
+  // Alarm line, and the same path redrawn in red, clipped to the area above it
+  const ay = y(s.alarm_mm);
+  el("line", { x1: M.left, x2: W - M.right, y1: ay, y2: ay, class: "alarm-line" }, svg);
+  el("text", { x: W - M.right, y: ay - 5, "text-anchor": "end", class: "alarm-label" }, svg).textContent =
+    `⚠ pump failure alarm ${s.alarm_mm} mm`;
+  const clip = el("clipPath", { id: "over-alarm" }, el("defs", {}, svg));
+  el("rect", { x: 0, y: 0, width: W, height: ay }, clip);
+  el("path", { d, class: "line over", "clip-path": "url(#over-alarm)" }, svg);
+
+  geo = { pts, x, y, M, W, H, alarmMm: s.alarm_mm };
 }
 
 function niceStep(raw) {
@@ -183,7 +218,7 @@ wrap.addEventListener("pointermove", (e) => {
   svg.querySelectorAll(".hover").forEach((n) => n.remove());
   const cx = geo.x(best[0]), cy = geo.y(best[1]);
   el("line", { x1: cx, x2: cx, y1: geo.M.top, y2: geo.H - geo.M.bottom, class: "cross hover" }, svg);
-  el("circle", { cx, cy, r: 4, class: "dot hover" }, svg);
+  el("circle", { cx, cy, r: 4, class: `dot hover${best[1] <= geo.alarmMm ? " over" : ""}` }, svg);
 
   const tip = $("tooltip");
   tip.innerHTML = `<div class="t">${new Date(best[0] * 1000).toLocaleTimeString()}</div><strong>${best[1]} mm</strong> to water`;

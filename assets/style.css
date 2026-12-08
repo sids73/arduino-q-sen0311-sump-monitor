@@ -51,6 +51,22 @@ h2 { font-size: 15px; margin: 0 0 4px; }
 .link.live::before { color: var(--good); }
 .link.down::before { color: var(--critical); }
 
+.alarm {
+  display: flex; align-items: center; gap: 16px; padding: 16px 20px; margin-bottom: 16px;
+  border-radius: 10px; background: var(--critical); color: #fff;
+  animation: alarm-pulse 1.6s ease-in-out infinite;
+}
+.alarm[hidden] { display: none; }
+.alarm-icon { flex: none; width: 48px; height: 48px; }
+.alarm-icon path { fill: #fff; }
+.alarm-icon rect { fill: var(--critical); }
+.alarm-title { font-size: 20px; font-weight: 700; }
+.alarm-text { font-size: 14px; margin-top: 2px; }
+@keyframes alarm-pulse { 50% { box-shadow: 0 0 0 6px rgba(208, 59, 59, 0.35); } }
+@media (prefers-reduced-motion: reduce) { .alarm { animation: none; } }
+.status.alarm-state { color: var(--critical); }
+.status.alarm-state::before { content: "⚠"; color: var(--critical); }
+
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
 .tile { padding: 14px 16px; }
@@ -69,6 +85,15 @@ h2 { font-size: 15px; margin: 0 0 4px; }
 #chart .grid { stroke: var(--grid); stroke-width: 1; }
 #chart .base { stroke: var(--axis); stroke-width: 1; }
 #chart .line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#chart .line.over { stroke: var(--critical); }
+#chart .alarm-line { stroke: var(--critical); stroke-width: 1; stroke-dasharray: 5 4; }
+#chart text.alarm-label { fill: var(--critical); font-weight: 600; }
+#chart .dot.over { fill: var(--critical); }
+#chart .zone-trigger { fill: rgba(250, 178, 25, 0.22); }
+#chart .zone-settle { fill: rgba(12, 163, 12, 0.16); }
+#chart text.zone-label { font-size: 10px; font-weight: 600; }
+#chart text.zone-label.zone-trigger { fill: #b07a00; }
+#chart text.zone-label.zone-settle { fill: var(--good); }
 #chart .band { fill: var(--band); }
 #chart .band-label { font-size: 10px; font-weight: 600; fill: var(--series-1); }
 #chart .cross { stroke: var(--axis); stroke-width: 1; }
